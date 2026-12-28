@@ -1,5 +1,6 @@
+if (require.main === module) require('dotenv').config();
 const express = require('express');                 // Express 불러오기
-const connectDB = require('./config/db');           // MongoDB 연결 함수 불러오기
+const { connectDB, requireDatabase } = require('./config/db');
 const cookieParser = require('cookie-parser');      // 클라이언트 쿠키를 읽기 위한 미들웨어
 const cors = require('cors');                       // CORS 설정 미들웨어
 const authRoutes = require('./routes/auth');        // 회원가입/로그인 관련 라우터 불러오기
@@ -10,7 +11,6 @@ const reviewRoutes = require('./routes/review');    // 리뷰 관련 라우터 �
 const boardRoutes = require('./routes/board');      // 게시판 관련 라우터 불러오기
 const app = express();                              // Express 앱 생성하기
 
-connectDB();            //  MongoDB 연결 (비동기 처리)
 
 const corsOptions = {
     // 프론트엔드 주소로 변경 [Vite 기본 포트:5173]
@@ -30,6 +30,10 @@ app.use(express.json());    // JSON 요청 본문 처리
 app.use(express.urlencoded({extended: true })); // HTML form 방식의 데이터 처리
 app.use(cookieParser());    // 쿠키 파싱 미들웨어
 
+app.get('/health/live', (req, res) => res.json({ status: 'live' }));
+app.get('/health/ready', requireDatabase, (req, res) => res.json({ status: 'ready' }));
+app.use('/api', requireDatabase);
+
 // 라우트 설정
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
@@ -47,7 +51,11 @@ app.get('/', (req, res) => {
     res.send('서버 실행 및 MongoDB 연결 시도 중 입니다.');
 });
 
-// 서버 실행
-app.listen(PORT, () => {
-    console.log(`📡 서버가 http://localhost:${PORT} 에서 실행 중 입니다.`);
-});
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log('서버 실행 포트', PORT);
+        connectDB(process.env.MONGODB_URI);
+    });
+}
+
+module.exports = app;

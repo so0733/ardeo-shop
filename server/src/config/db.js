@@ -1,25 +1,34 @@
-require('dotenv').config(); // dotenv로 .env 파일의 환경 변수를 읽어들임
-const mongoose = require('mongoose');   // Mongoose 불러오기
+const mongoose = require('mongoose');
+const { setTimeout: delay } = require('node:timers/promises');
 
-
-// .env 파일 안에 저장된 MongoDB 주소를 불러옴
-const dbURI = process.env.MONGODB_URI;
-
-// MongoDB 연결 함수
-const connectDB = async () => { // 데이터베이스 연결을 시도하는 비동기 함수를 정의
-    if (!dbURI) {
-        console.error("❌ 오류 : MongoDB 주소가 .env 파일에 설정되어있지 않습니다.");
-        process.exit(1);    // 종료
+// Retry only initial connection failures. After connection the driver handles reconnects.
+async function connectDB(uri, wait = delay) {
+    if (!uri) {
+        console.error('MONGODB_URI 설정이 필요합니다.');
+        return;
     }
-    
-    try {
-        await mongoose.connect(dbURI);
-        console.log('✅ MongoDB 연결 성공!!!');
-    } catch (error) {
-        console.error('❌ MongoDB 연결 실패 :', error.message);
-        process.exit(1);    // 종료
-    }
-};
 
-// 외부에서 사용 가능하도록 함수 내보내기
-module.exports = connectDB;
+    let backoff = 2000;
+    while (true) {
+        try {
+            await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
+            console.log('MongoDB 연결 성공');
+            return;
+        } catch (error) {
+            // Never print the connection string or driver error message.
+            console.error('MongoDB 연결 실패', error.code || error.name, backoff / 1000, '초 후 재시도');
+            await wait(backoff);
+            backoff = Math.min(backoff * 2, 30000);
+        }
+    }
+}
+
+function requireDatabase(req, res, next) {
+    if (mongoose.connection.readyState === 1) return next();
+    res.set('Retry-After', '5').status(503).json({
+        code: 'DATABASE_UNAVAILABLE',
+        message: '데이터베이스 연결을 기다리고 있습니다.'
+    });
+}
+
+module.exports = { connectDB, requireDatabase };

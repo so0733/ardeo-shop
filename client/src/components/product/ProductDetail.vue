@@ -263,6 +263,30 @@ const delayed = ref(false);
 // Allow for a cold start on Render's free web service.
 const productTimeoutMs = 90000;
 
+async function requestProduct(code: string, signal: AbortSignal) {
+  const url = `${SERVER_URL}/api/products/${encodeURIComponent(code)}`;
+  const deadline = Date.now() + productTimeoutMs;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await axios.get(url, { signal, timeout: Math.max(1, deadline - Date.now()) });
+    } catch (error) {
+      if (!axios.isAxiosError(error) || error.response?.status !== 503 ||
+          error.response.data?.code !== 'DATABASE_UNAVAILABLE' || attempt >= 5 ||
+          signal.aborted || Date.now() + 5000 >= deadline) throw error;
+      await new Promise<void>(resolve => {
+        const done = () => {
+          window.clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = window.setTimeout(done, 5000);
+        signal.addEventListener('abort', done, { once: true });
+      });
+      if (signal.aborted) throw error;
+    }
+  }
+}
+
 watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
@@ -283,9 +307,7 @@ watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
   selectedVariantIndex.value = 0;
   activeTab.value = 'detail';
   try {
-    const { data } = await axios.get(`${SERVER_URL}/api/products/${encodeURIComponent(String(code))}`, {
-      signal, timeout: productTimeoutMs
-    });
+    const { data } = await requestProduct(String(code), signal);
     if (signal.aborted) return;
     if (!data.product?._id || !Array.isArray(data.variants)) throw new Error('Invalid product response');
     product.value = data.product;
