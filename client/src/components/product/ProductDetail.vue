@@ -259,11 +259,19 @@ const maskUserId = (user: any) => {
 };
 
 const retry = ref(0);
+const delayed = ref(false);
+// Allow for a cold start on Render's free web service.
+const productTimeoutMs = 90000;
 
 watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
   const controller = new AbortController();
   const { signal } = controller;
-  onCleanup(() => controller.abort());
+  delayed.value = false;
+  const notice = window.setTimeout(() => { delayed.value = true; }, 5000);
+  onCleanup(() => {
+    window.clearTimeout(notice);
+    controller.abort();
+  });
   loading.value = true;
   productError.value = '';
   product.value = null;
@@ -276,7 +284,7 @@ watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
   activeTab.value = 'detail';
   try {
     const { data } = await axios.get(`${SERVER_URL}/api/products/${encodeURIComponent(String(code))}`, {
-      signal, timeout: 30000
+      signal, timeout: productTimeoutMs
     });
     if (signal.aborted) return;
     if (!data.product?._id || !Array.isArray(data.variants)) throw new Error('Invalid product response');
@@ -289,6 +297,7 @@ watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
       ? '상품을 찾을 수 없습니다.'
       : '상품 정보를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.';
   } finally {
+    window.clearTimeout(notice);
     if (!signal.aborted) loading.value = false;
   }
 }, { immediate: true });
@@ -300,7 +309,10 @@ const renderStars = (rating: number) => {
 </script>
 
 <template>
-  <div v-if="loading" class="loading-state" role="status">상품 정보를 불러오는 중입니다...</div>
+  <div v-if="loading" class="loading-state" role="status">
+    상품 정보를 불러오는 중입니다...
+    <p v-if="delayed">첫 접속 시 서버 준비에 약 1분이 걸릴 수 있습니다.</p>
+  </div>
   <div v-else-if="productError" class="loading-state" role="alert">
     <p>{{ productError }}</p>
     <button type="button" @click="retry++">다시 시도</button>
