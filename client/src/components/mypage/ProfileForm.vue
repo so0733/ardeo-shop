@@ -94,9 +94,9 @@ const days = computed(() => {
 // 주소 검색 로직
 const loadDaumPostcode = () => {
   return new Promise<void>((resolve) => {
-    if (window.daum && window.daum.Postcode) { resolve(); return; }
+    if (window.kakao && window.kakao.Postcode) { resolve(); return; }
     const script = document.createElement('script');
-    script.src = '//t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+    script.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
     script.onload = () => resolve();
     document.head.appendChild(script);
   });
@@ -104,7 +104,7 @@ const loadDaumPostcode = () => {
 
 const openPostcode = async () => {
   await loadDaumPostcode();
-  new window.daum.Postcode({
+  new window.kakao.Postcode({
     oncomplete: (data: any) => {
       let fullAddress = data.address;
       let extraAddress = '';

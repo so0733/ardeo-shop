@@ -1,5 +1,5 @@
 interface Window {
-  daum: any;
+  kakao: any;
 }
 
 declare module '*.vue' {
