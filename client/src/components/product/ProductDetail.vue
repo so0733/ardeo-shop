@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue';
+import { ref, watch, computed } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import axios from 'axios';
 
@@ -20,6 +20,8 @@ const selectedSize = ref<string | null>(null);  // 선택된 사이즈
 const selectedItems = ref<any[]>([]);           // 선택된 옵션들을 담는 배열
 const activeTab = ref('detail');                // 현재 활성화된 탭
 
+const productError = ref('');
+const reviewStatus = ref('');
 const reviews = ref<any[]>([]); // 리뷰 목록 저장
 
 // 상세 이미지 경로 매핑 데이터
@@ -218,14 +220,16 @@ const buyNow = async () => {
 };
 
 // 리뷰 데이터 가져오기 함수
-const fetchReviews = async (productId: string) => {
+const fetchReviews = async (productId: string, signal: AbortSignal) => {
+  reviewStatus.value = '리뷰를 불러오는 중입니다.';
   try {
-    const response = await axios.get(`${SERVER_URL}/api/review/product/${productId}`);
-    if (response.data.success) {
-      reviews.value = response.data.reviews;
-    }
-  } catch (error) {
-    console.error("리뷰 로드 실패", error);
+    const { data } = await axios.get(`${SERVER_URL}/api/review/product/${productId}`, { signal, timeout: 15000 });
+    if (signal.aborted) return;
+    if (!data.success || !Array.isArray(data.reviews)) throw new Error('Invalid review response');
+    reviews.value = data.reviews;
+    reviewStatus.value = '';
+  } catch {
+    if (!signal.aborted) reviewStatus.value = '리뷰를 불러오지 못했습니다.';
   }
 };
 
@@ -254,23 +258,40 @@ const maskUserId = (user: any) => {
   return `${maskedPrefix}@${domain}`;
 };
 
-// 컴포넌트 마운트 시 상품 데이터 로드
-onMounted(async () => {
-  try {
-    const productCode = route.params.id;
-    const response = await axios.get(`${SERVER_URL}/api/products/${productCode}`);
-    product.value = response.data.product;
-    variants.value = response.data.variants;
+const retry = ref(0);
 
-    if (product.value?._id) {
-      await fetchReviews(product.value._id);
-    }
+watch([() => route.params.id, retry], async ([code], _, onCleanup) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  onCleanup(() => controller.abort());
+  loading.value = true;
+  productError.value = '';
+  product.value = null;
+  variants.value = [];
+  reviews.value = [];
+  selectedItems.value = [];
+  selectedImage.value = null;
+  selectedSize.value = null;
+  selectedVariantIndex.value = 0;
+  activeTab.value = 'detail';
+  try {
+    const { data } = await axios.get(`${SERVER_URL}/api/products/${encodeURIComponent(String(code))}`, {
+      signal, timeout: 30000
+    });
+    if (signal.aborted) return;
+    if (!data.product?._id || !Array.isArray(data.variants)) throw new Error('Invalid product response');
+    product.value = data.product;
+    variants.value = data.variants;
+    void fetchReviews(data.product._id, signal);
   } catch (error) {
-    console.error("데이터 로드 실패", error);
+    if (signal.aborted) return;
+    productError.value = axios.isAxiosError(error) && error.response?.status === 404
+      ? '상품을 찾을 수 없습니다.'
+      : '상품 정보를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.';
   } finally {
-    loading.value = false;
+    if (!signal.aborted) loading.value = false;
   }
-});
+}, { immediate: true });
 
 // 별점 표시용 헬퍼 함수
 const renderStars = (rating: number) => {
@@ -279,7 +300,11 @@ const renderStars = (rating: number) => {
 </script>
 
 <template>
-  <div v-if="loading" class="loading-state">데이터를 불러오는 중입니다...</div>
+  <div v-if="loading" class="loading-state" role="status">상품 정보를 불러오는 중입니다...</div>
+  <div v-else-if="productError" class="loading-state" role="alert">
+    <p>{{ productError }}</p>
+    <button type="button" @click="retry++">다시 시도</button>
+  </div>
   
   <div v-else-if="product" class="product-container">
     <div class="image-section">
@@ -395,7 +420,7 @@ const renderStars = (rating: number) => {
     </div>
   </div>
 
-  <div class="product-tabs-container">
+  <div v-if="product" class="product-tabs-container">
     <ul class="tab-menu">
       <li :class="{ active: activeTab === 'detail' }" @click="activeTab = 'detail'">제품상세</li>
       <li :class="{ active: activeTab === 'guide' }" @click="activeTab = 'guide'">상품구매안내</li>
@@ -440,7 +465,8 @@ const renderStars = (rating: number) => {
     </div>
 
     <div v-if="activeTab === 'reviews'" class="content-reviews" id="review-anchor">
-      <div v-if="reviews.length > 0" class="review-list">
+      <div v-if="reviewStatus" class="empty-board">{{ reviewStatus }}</div>
+      <div v-else-if="reviews.length > 0" class="review-list">
         <div v-for="review in reviews" :key="review._id" class="review-card">
           <div class="review-header">
             <div class="user-info">
@@ -474,6 +500,8 @@ const renderStars = (rating: number) => {
 </template>
 
 <style scoped>
+.loading-state { padding: 100px 20px; text-align: center; }
+.loading-state button { background: #074ca1; color: white; border: 0; padding: 12px 24px; cursor: pointer; }
 /* 전체 레이아웃 */
 .product-container {
   display: flex;
